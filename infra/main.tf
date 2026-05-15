@@ -29,11 +29,11 @@ resource "google_compute_instance" "pgvector_lab" {
   name         = "my-lab-2026"
   machine_type = "n2-standard-16"
   
-  # Set as a SPOT instance for cost efficiency (70-90% discount)
+  # Set as a standard on-demand instance for reliability
   scheduling {
-    preemptible       = true
-    automatic_restart = false
-    provisioning_model = "SPOT"
+    preemptible       = false
+    automatic_restart = true
+    provisioning_model = "STANDARD"
   }
 
   boot_disk {
@@ -51,8 +51,14 @@ resource "google_compute_instance" "pgvector_lab" {
     }
   }
 
+  shielded_instance_config {
+    enable_secure_boot          = true
+    enable_vtpm                 = true
+    enable_integrity_monitoring = true
+  }
+
   # Automatically runs your install script on boot
-  # metadata_startup_script = file("../scripts/setup.sh")
+  metadata_startup_script = file("../scripts/setup.sh")
 
   tags = ["ssh-access", "pgvector-lab"]
 

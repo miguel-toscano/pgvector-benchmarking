@@ -25,3 +25,7 @@ echo "max_parallel_maintenance_workers = 8" >> /etc/postgresql/18/main/postgresq
 
 # Restart to apply changes
 sudo systemctl restart postgresql
+
+# Create superuser and database for benchmarking
+sudo -u postgres createuser --superuser admin_mtoscano_altostrat_com
+sudo -u postgres createdb admin_mtoscano_altostrat_com
