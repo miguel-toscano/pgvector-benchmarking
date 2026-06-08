@@ -3,14 +3,15 @@
 This project sets up a Google Cloud Platform (GCP) environment to run benchmarks for the `pgvector` extension on PostgreSQL 18.
 
 ## Infrastructure Components
-The Terraform configuration deploys the following resources in GCP:
-* **VPC Network & Subnetwork:** A custom VPC (`my-vpc`) and subnet (`my-subnet`, `10.0.0.0/24`).
-* **Firewall Rule:** Configured to allow inbound SSH traffic (`tcp/22`) to instances with the `ssh-access` tag.
-* **GCP Compute Instance:** An `n2-standard-16` (16 vCPUs, 64 GB RAM) Spot instance (`my-lab-2026`) running Ubuntu 22.04 LTS with a 500 GB SSD boot disk.
-* **Startup Script:** Automatically runs `scripts/setup.sh` on startup, which installs:
-  * PostgreSQL 18
-  * `pgvector` (v0.8.2) compiled from source
-  * Python environment for data ingestion (`datasets`, `psycopg`, `numpy`)
+The lab uses a two-phase hardware staging strategy:
+1. **Ingestion & Embedding Phase (GPU):** A `g2-standard-16` (16 vCPUs, 64 GB RAM) Spot instance (`my-lab-2026`) equipped with `1x NVIDIA L4 GPU` (24 GB VRAM) in the `asia-southeast1-a` (Singapore) region to optimize high-speed parallel vector generation.
+2. **Benchmarking & Querying Phase (CPU):** The same VM downscaled to `n2-standard-16` with the GPU accelerator detached to perform standard, CPU-only pgvector index construction and search query benchmarking.
+
+The custom VPC network (`my-vpc`) and subnetwork (`my-subnet`, `10.0.0.0/24`) connect the VM. A startup script (`scripts/setup.sh`) automatically compiles and boots the environment:
+* **PostgreSQL 18** with tuned benchmarking buffers (`shared_buffers = 4GB`, `maintenance_work_mem = 8GB`)
+* **pgvector (v0.8.2)** compiled from source
+* **NVIDIA Proprietary Drivers** (v535) and CUDA modules
+* **Ollama Local Service** with the `nomic-embed-text` (768-dimensional) embedding model fully pre-pulled.
 
 ---
 
@@ -62,3 +63,138 @@ This constraint has been pre-emptively handled by adding the `shielded_instance_
    terraform init
    terraform apply
    ```
+
+---
+
+## Database & Ingestion Setup
+
+The benchmarking lab database schema and data ingestion scripts are organized to make experiments repeatable and modular.
+
+### 1. Initialize the Data Model
+The database schema enables the `pg_stat_statements`, `pg_buffercache`, and `vector` (pgvector) extensions, and creates three scenario-specific tables:
+* `s1_prototype` (1K rows)
+* `s2_growth` (1M rows)
+* `s3_production` (10M rows)
+
+To initialize or completely reset the data model, run this command on the GCP Compute Instance:
+```bash
+psql -d admin_mtoscano_altostrat_com -f sql/schema.sql
+```
+
+### 2. Ingesting Vector Data
+We leverage a fully self-contained, high-speed local embedding and loading pipeline:
+1. **Synthetic Catalog Generation:** First, generate 10,000,000 synthetic products structured as `[id, name, category, description]` to a local 1.1 GB CSV file.
+2. **Parallel GPU Embedding & Ingestion:** The loader streams the local CSV, queries the local Ollama service concurrently (`nomic-embed-text`, 768-dimensions) on the L4 GPU, and streams the completed vectors into PostgreSQL 18 using a highly optimized `COPY` stream.
+
+Ingestion uses standard Unix socket peer authentication (no password required). To execute:
+
+```bash
+# 1. Generate the local 10M product catalog (on the VM)
+python3 scripts/generate_products.py
+
+# 2. Load targeted scenario (automatically truncates target table)
+# Ingest Scenario 1 (Prototype - 1K vectors)
+python3 scripts/load_gpu.py prototype
+
+# Ingest Scenario 2 (Growth - 1M vectors)
+python3 scripts/load_gpu.py growth
+
+# Ingest Scenario 3 (Production - 10M vectors)
+python3 scripts/load_gpu.py production
+```
+
+---
+
+## Benchmark Backup & Snapshot Plan
+
+To make vector benchmarking tests repeatable (e.g., testing multiple indexing algorithms starting from the same base data state), we have implemented a VM Boot Disk Snapshot strategy.
+
+### The Snapshot Strategy
+We capture the VM state at three major checkpoints:
+1. **`clean-state`:** Just after `setup.sh` finishes (Postgres 18 + pgvector is installed, but tables are empty).
+2. **`data-loaded`:** Just after the vector data has been ingested (tables are populated, but no vector index is created).
+3. **`fully-indexed`:** After the HNSW or IVFFlat vector index has been built.
+
+### Managing Snapshots
+We have provided a utility script `scripts/manage_snapshots.sh` on the host machine to orchestrate this snapshot lifecycle directly:
+
+* **List Active Snapshots:**
+  ```bash
+  ./scripts/manage_snapshots.sh list
+  ```
+
+* **Create a Snapshot Checkpoint:**
+  ```bash
+  ./scripts/manage_snapshots.sh create clean-state
+  ./scripts/manage_snapshots.sh create data-loaded
+  ./scripts/manage_snapshots.sh create fully-indexed
+  ```
+
+* **Restore VM to a Checkpoint State:**
+  *This command automatically stops the VM, deletes the active boot disk, reconstructs a fresh SSD boot disk from your chosen snapshot, and restarts the VM safely.*
+  ```bash
+  ./scripts/manage_snapshots.sh restore clean-state
+  ./scripts/manage_snapshots.sh restore data-loaded
+  ./scripts/manage_snapshots.sh restore fully-indexed
+  ```
+
+---
+
+## Regional Migration & CPU-only Downscaling
+
+To optimize cloud resources and reduce costs, our benchmarking lifecycle operates in two phases:
+1. **High-Speed GPU Ingestion (Singapore):** Generate 768-dimensional embeddings rapidly via proprietary NVIDIA L4 GPU compute.
+2. **Downscaled CPU-only Benchmarking (Madrid):** Migrate the environment to Spain (`europe-southwest1`) and downscale to a cheaper `n2-standard-16` instance with the GPU detached to perform index building and search latency testing on pure CPU.
+
+### The Shielded VM Org Policy Gotcha
+In many enterprise GCP environments, the organization policy `constraints/compute.requireShieldedVm` is strictly enforced. When migrating across zones or regions, **GCP does not allow restoring a boot disk directly from a raw disk snapshot** unless it is explicitly registered with Shielded VM guest features.
+
+If you attempt to boot from a raw snapshot, you will get the following error:
+```
+Error 412: Constraint constraints/compute.requireShieldedVm violated...
+The boot disk's 'initialize_params.source_snapshot' field specifies a non-Shielded snapshot.
+```
+
+### The Workaround: Custom Shielded Image Lifecycle
+
+To satisfy this policy and restore your exact pre-loaded database state from zero in any region, use the following workflow:
+
+#### 1. Package the Snapshot into a Custom Shielded VM Image
+Directly convert your global snapshot into a registered custom machine image, explicitly tagging it with the required guest features (`UEFI_COMPATIBLE` represents Shielded VM support):
+
+```bash
+gcloud compute images create my-lab-image-data-loaded \
+    --project=vector-eval-001 \
+    --source-snapshot=my-lab-data-loaded \
+    --guest-os-features=UEFI_COMPATIBLE,GVNIC,VIRTIO_SCSI_MULTIQUEUE
+```
+
+#### 2. Update the Terraform Resource Configuration
+Configure your compute resource boot disk in `infra/main.tf` to boot directly from this custom image:
+
+```hcl
+resource "google_compute_instance" "pgvector_lab" {
+  name         = "my-lab-2026"
+  machine_type = "n2-standard-16"
+  zone         = "europe-southwest1-a"
+
+  boot_disk {
+    initialize_params {
+      image = "my-lab-image-data-loaded"
+      size  = 500
+      type  = "pd-ssd"
+    }
+  }
+  ...
+}
+```
+
+#### 3. Apply the Downscaled Configuration
+Run Terraform to tear down the Singapore infrastructure and deploy the Madrid lab environment:
+```bash
+cd infra/
+terraform apply -auto-approve
+```
+
+This process restores your exact Postgres 18 database instance, database schema, and pre-loaded datasets directly in Madrid under Shielded VM compliance.
+

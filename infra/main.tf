@@ -28,19 +28,20 @@ resource "google_compute_subnetwork" "pgvector_subnet" {
 resource "google_compute_instance" "pgvector_lab" {
   name         = "my-lab-2026"
   machine_type = "n2-standard-16"
-  
-  # Set as a standard on-demand instance for reliability
+  allow_stopping_for_update = true
+
   scheduling {
-    preemptible       = false
-    automatic_restart = true
+    preemptible        = false
+    automatic_restart  = true
     provisioning_model = "STANDARD"
+    on_host_maintenance = "MIGRATE"
   }
 
   boot_disk {
     initialize_params {
-      image = "ubuntu-os-cloud/ubuntu-2204-lts"
-      size  = 500
-      type  = "pd-ssd"
+      image = "my-lab-image-data-loaded"
+      size     = 500
+      type     = "pd-ssd"
     }
   }
 
@@ -56,9 +57,6 @@ resource "google_compute_instance" "pgvector_lab" {
     enable_vtpm                 = true
     enable_integrity_monitoring = true
   }
-
-  # Automatically runs your install script on boot
-  metadata_startup_script = file("../scripts/setup.sh")
 
   tags = ["ssh-access", "pgvector-lab"]
 

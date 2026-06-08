@@ -4,9 +4,9 @@ variable "project_id" {
 }
 
 variable "region" {
-  default = "us-central1"
+  default = "europe-southwest1"
 }
 
 variable "zone" {
-  default = "us-central1-b"
+  default = "europe-southwest1-a"
 }
