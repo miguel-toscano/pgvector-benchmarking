@@ -45,6 +45,8 @@ echo "max_parallel_maintenance_workers = 8" >> /etc/postgresql/18/main/postgresq
 # Restart Postgres to apply changes
 sudo systemctl restart postgresql
 
-# Create superuser and database for benchmarking
-sudo -u postgres createuser --superuser admin_mtoscano_altostrat_com
-sudo -u postgres createdb admin_mtoscano_altostrat_com
+# Create superuser and database for benchmarking based on the invoking user
+DB_USER=${SUDO_USER:-$(whoami)}
+echo "[*] Creating PostgreSQL superuser and database for user: $DB_USER"
+sudo -u postgres createuser --superuser "$DB_USER" || true
+sudo -u postgres createdb "$DB_USER" || true

@@ -59,9 +59,11 @@ def main():
         choices=list(SCENARIOS.keys()),
         help="Benchmark scenario to load: 'prototype' (1K), 'growth' (1M), 'production' (10M)"
     )
+    import getpass
+    username = getpass.getuser()
     parser.add_argument(
         '--db-uri',
-        default="dbname=admin_mtoscano_altostrat_com user=admin_mtoscano_altostrat_com",
+        default=f"dbname={username} user={username}",
         help="PostgreSQL connection string or DSN"
     )
     parser.add_argument(

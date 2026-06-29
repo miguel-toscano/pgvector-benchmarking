@@ -7,8 +7,10 @@ import sys
 import urllib.request
 import psycopg
 
+import getpass
+
 OLLAMA_URL = "http://localhost:11434/api/embed"
-DB_DSN = "dbname=admin_mtoscano_altostrat_com user=admin_mtoscano_altostrat_com"
+DB_DSN = f"dbname={getpass.getuser()} user={getpass.getuser()}"
 
 def get_query_embedding(query_text):
     payload = {

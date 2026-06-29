@@ -6,6 +6,7 @@ import csv
 import random
 import sys
 import time
+import os
 
 CATEGORIES = ["electronics", "clothing", "home", "sports", "beauty", "books", "toys", "automotive", "grocery", "garden"]
 ADJECTIVES = ["Premium", "Sleek", "Ultra", "Eco-Friendly", "Smart", "Ergonomic", "Compact", "Heavy-Duty", "Wireless", "Pro"]
@@ -21,7 +22,7 @@ def generate_product_details(prod_id, category):
 def main():
     total_rows = 10_000_000
     chunk_size = 100_000
-    csv_path = "/home/admin_mtoscano_altostrat_com/products.csv"
+    csv_path = os.path.expanduser("~/products.csv")
     
     print("=" * 80)
     print(f"GENERATING SYNTHETIC DATA: {total_rows:,} Products")

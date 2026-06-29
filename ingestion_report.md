@@ -66,5 +66,24 @@ The total execution runtime spans the duration the high-speed Spot/On-Demand ins
 
 ---
 
+## Index Construction Benchmarking (10M Vectors)
+
+This stage evaluates the HNSW vector index build performance for three different representation models on the downscaled, CPU-only Madrid instance (`n2-standard-16`, 64 GB RAM, 16 vCPUs, SSD persistent storage) using `maintenance_work_mem = 8GB` and 8 parallel workers.
+
+### HNSW Index Build Timings
+
+| Index Name | Table Target | Vector Type & Quantization | Elapsed Build Time (Seconds) | Elapsed Build Time (Minutes/Hours) | Build Speed (Rows/Sec) | Status |
+|---|---|---|---|---|---|---|
+| **`idx_b10m_float`** | `bench_10m_float` | `vector(768)` (Float32) | 6,857.10s | 1h 54m 17s | 1,458 rows/sec | **COMPLETED** |
+| **`idx_b10m_half`** | `bench_10m_halfvec` | `halfvec(768)` (Float16 / Halfvec) | 5,078.35s | 1h 24m 38s | 1,969 rows/sec | **COMPLETED** |
+| **`idx_b10m_bit`** | `bench_10m_binary` | `bit(768)` (1-bit Binary Quantized) | 304.22s | 5m 04s | 32,871 rows/sec | **COMPLETED** |
+
+### Key Performance Findings
+* **Halfvec (Float16) Efficiency**: Converting from standard `vector` (32-bit floats) to `halfvec` (16-bit floats) reduces vector memory footprint by **50%**. During index build, the graph fit longer in the memory buffers, resulting in a **25.9% speedup** in HNSW index construction time (from 1h 54m down to 1h 24m).
+* **Binary Quantization (1-Bit) Speedup**: Projecting vectors using `binary_quantize()` maps floats to boolean sign values (`1` or `0`), creating a compact `bit(768)` column. Building HNSW with Hamming distance on these bit vectors built in only **5 minutes and 4 seconds**, representing a **95.5% speedup** compared to standard Float32 HNSW indexing.
+
+---
+
 > [!NOTE]
 > This report file is saved locally on the host workspace. It survives VM movements and is permanently versioned in the project repository.
+

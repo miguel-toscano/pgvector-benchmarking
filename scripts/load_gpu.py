@@ -9,6 +9,8 @@ import psycopg
 import sys
 import time
 import csv
+import os
+import getpass
 
 # Scenario configuration
 SCENARIOS = {
@@ -29,7 +31,7 @@ SCENARIOS = {
     }
 }
 
-CSV_PATH = "/home/admin_mtoscano_altostrat_com/products.csv"
+CSV_PATH = os.path.expanduser("~/products.csv")
 OLLAMA_URL = "http://localhost:11434/api/embed"
 MODEL_NAME = "nomic-embed-text"  # Outputs 768 dimensions
 
@@ -59,7 +61,7 @@ async def main():
     )
     parser.add_argument(
         '--db-uri',
-        default="dbname=admin_mtoscano_altostrat_com user=admin_mtoscano_altostrat_com",
+        default=f"dbname={getpass.getuser()} user={getpass.getuser()}",
         help="PostgreSQL connection DSN or URI string"
     )
     parser.add_argument(

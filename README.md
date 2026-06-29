@@ -78,7 +78,7 @@ The database schema enables the `pg_stat_statements`, `pg_buffercache`, and `vec
 
 To initialize or completely reset the data model, run this command on the GCP Compute Instance:
 ```bash
-psql -d admin_mtoscano_altostrat_com -f sql/schema.sql
+psql -d $(whoami) -f sql/schema.sql
 ```
 
 ### 2. Ingesting Vector Data
@@ -102,6 +102,42 @@ python3 scripts/load_gpu.py growth
 # Ingest Scenario 3 (Production - 10M vectors)
 python3 scripts/load_gpu.py production
 ```
+
+### 3. Query Embedding Generation
+To run semantic search benchmarks, you need to query the database using the same vector representation format. A utility script is provided to generate a 768-dimensional embedding vector for any given query phrase using the local Ollama service:
+
+```bash
+# Generate embedding vector for the default query (sleek compact wireless device)
+python3 scripts/generate_input.py
+
+# Generate embedding vector for a custom query
+python3 scripts/generate_input.py "Your custom search query here"
+```
+The resulting vector will be printed to stdout and saved in the workspace as `input_vector.json`.
+
+---
+
+## Recall & Precision Benchmarking (10M Vectors)
+
+We support benchmarking index construction and recall accuracy using a dataset of 10 million random, synthetic float32 vectors. This allows evaluating the performance trade-offs between standard `vector` (float32), `halfvec` (float16), and `binary_quantize` (1-bit) representation models.
+
+### 1. Generate the Benchmark Dataset
+Run the python script to generate 10,000,000 unique, 768-dimensional random vectors to a local CSV file:
+```bash
+python3 scripts/generate_10m_benchmark.py
+```
+This generates `~/vectors_10m.csv` (~19 GB).
+
+### 2. Run the Benchmarking SQL
+Run the SQL script in `psql` to create the tables, import the raw vectors, build the respective HNSW indexes, and measure execution times:
+```bash
+psql -d $(whoami) -f sql/run_benchmark.sql
+```
+This script will:
+* Import raw float32 vectors into `bench_10m_float`.
+* Project the vectors into `bench_10m_halfvec` (`halfvec` format).
+* Quantize the vectors into `bench_10m_binary` (`bit` format via `binary_quantize`).
+* Build HNSW indexes on all three tables and output build times.
 
 ---
 
