@@ -81,7 +81,27 @@ To initialize or completely reset the data model, run this command on the GCP Co
 psql -d $(whoami) -f sql/schema.sql
 ```
 
-### 2. Ingesting Vector Data
+### Pre-built Dataset (Hugging Face)
+
+Skip the GPU embedding step and load the exact 10M-row dataset from *"Surviving pgvector in Production: A Reality Check"* directly from [mtoscano/pgvector-benchmark-products-10m](https://huggingface.co/datasets/mtoscano/pgvector-benchmark-products-10m) (`27.7 GB` / `25.8 GiB` across 20 ZSTD-compressed Parquet shards):
+
+```bash
+pip install "psycopg[binary]" pgvector numpy pyarrow huggingface_hub
+
+# Load 1K (prototype), 1M (growth), or 10M (production) via binary COPY
+python3 scripts/load_from_hf.py prototype --verify-checksums
+python3 scripts/load_from_hf.py growth --verify-checksums
+python3 scripts/load_from_hf.py production --verify-checksums
+```
+
+Useful flags:
+* `--db-uri "postgresql://user:pass@host:5432/dbname"` for a remote PostgreSQL instance (credentials are redacted from stdout).
+* `--table <name>` to load into a custom table name instead of `s1_prototype` / `s2_growth` / `s3_production`.
+* `--delete-cache` to remove each downloaded Parquet shard after loading and save disk space.
+
+> **Note:** This dataset is intended for **storage sizing, memory pressure, bulk loading, and index build benchmarking** (`63 GB` table size on disk before vector indexes). The synthetic descriptions come from `1,000` unique templates (`10 categories × 10 adjectives × 10 nouns`), so it is **not** intended for recall@k benchmarking—the recall data from the talk did not come from this dataset. See the [Hugging Face dataset card](https://huggingface.co/datasets/mtoscano/pgvector-benchmark-products-10m) for full schema details.
+
+### 2. Ingesting Vector Data (Generate Locally)
 We leverage a fully self-contained, high-speed local embedding and loading pipeline:
 1. **Synthetic Catalog Generation:** First, generate 10,000,000 synthetic products structured as `[id, name, category, description]` to a local 1.1 GB CSV file.
 2. **Parallel GPU Embedding & Ingestion:** The loader streams the local CSV, queries the local Ollama service concurrently (`nomic-embed-text`, 768-dimensions) on the L4 GPU, and streams the completed vectors into PostgreSQL 18 using a highly optimized `COPY` stream.
@@ -127,6 +147,8 @@ Run the python script to generate 10,000,000 unique, 768-dimensional random vect
 python3 scripts/generate_10m_benchmark.py
 ```
 This generates `~/vectors_10m.csv` (~19 GB).
+
+> **Note on `binary_quantize()`:** `scripts/generate_10m_benchmark.py` currently uses `random.random()`, which only generates values in `[0, 1)`. Because `pgvector`'s `binary_quantize()` thresholds values at `> 0`, switch to a zero-centered distribution (e.g., `random.uniform(-1, 1)`) before benchmarking `bit(768)` Hamming indexes.
 
 ### 2. Run the Benchmarking SQL
 Run the SQL script in `psql` to create the tables, import the raw vectors, build the respective HNSW indexes, and measure execution times:
