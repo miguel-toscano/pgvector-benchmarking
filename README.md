@@ -1,8 +1,43 @@
 # pgvector Benchmarking Lab
 
-This project sets up a Google Cloud Platform (GCP) environment to run benchmarks for the `pgvector` extension on PostgreSQL 18.
+This repository accompanies the talk *"Surviving pgvector in Production: A Reality Check"* and provides everything needed to benchmark `pgvector` on PostgreSQL 18.
 
-## Infrastructure Components
+## Choose Your Path
+
+You can run these benchmarks in **two ways**:
+
+| Path | Best For | Requirements |
+| :--- | :--- | :--- |
+| **[Option 1 — Use the pre-built dataset (Hugging Face)](#option-1-load-the-pre-built-dataset-from-hugging-face)** *(recommended)* | Testing your **own PostgreSQL + `pgvector` instance** (local, cloud, managed, etc.) without generating embeddings | Python 3, Postgres with `pgvector`, ~1.4 GB (`1K`) / ~2.8 GB (`1M`) / ~27.7 GB (`10M`) download |
+| **[Option 2 — Deploy the GCP lab & generate embeddings yourself](#option-2-deploy-the-lab--generate-embeddings-yourself)** | Reproducing the full end-to-end ingestion + GPU embedding pipeline from scratch | GCP project, Terraform, NVIDIA L4 GPU VM (~13–15 hours for 10M rows) |
+
+---
+
+### Option 1: Load the Pre-built Dataset from Hugging Face
+
+Skip GCP, Terraform, and GPU embedding generation—load the exact 10M-row dataset from [mtoscano/pgvector-benchmark-products-10m](https://huggingface.co/datasets/mtoscano/pgvector-benchmark-products-10m) (`27.7 GB` / `25.8 GiB` across 20 ZSTD-compressed Parquet shards) directly into any PostgreSQL instance with `pgvector`:
+
+```bash
+pip install "psycopg[binary]" pgvector numpy pyarrow huggingface_hub
+
+# Load 1K (prototype), 1M (growth), or 10M (production) via binary COPY
+python3 scripts/load_from_hf.py prototype --verify-checksums
+python3 scripts/load_from_hf.py growth --verify-checksums
+python3 scripts/load_from_hf.py production --verify-checksums
+```
+
+Useful flags:
+* `--db-uri "postgresql://user:pass@host:5432/dbname"` for a remote PostgreSQL instance (credentials are redacted from stdout).
+* `--table <name>` to load into a custom table name instead of `s1_prototype` / `s2_growth` / `s3_production`.
+* `--delete-cache` to remove each downloaded Parquet shard after loading and save disk space.
+
+> **Note:** This dataset is intended for **storage sizing, memory pressure, bulk loading, and index build benchmarking** (`63 GB` table size on disk before vector indexes). The synthetic descriptions come from `1,000` unique templates (`10 categories × 10 adjectives × 10 nouns`), so it is **not** intended for recall@k benchmarking—the recall data from the talk did not come from this dataset. See the [Hugging Face dataset card](https://huggingface.co/datasets/mtoscano/pgvector-benchmark-products-10m) for full schema details.
+
+---
+
+## Option 2: Deploy the Lab & Generate Embeddings Yourself
+
+### Infrastructure Components
 The lab uses a two-phase hardware staging strategy:
 1. **Ingestion & Embedding Phase (GPU):** A `g2-standard-16` (16 vCPUs, 64 GB RAM) Spot instance (`my-lab-2026`) equipped with `1x NVIDIA L4 GPU` (24 GB VRAM) in the `asia-southeast1-a` (Singapore) region to optimize high-speed parallel vector generation.
 2. **Benchmarking & Querying Phase (CPU):** The same VM downscaled to `n2-standard-16` with the GPU accelerator detached to perform standard, CPU-only pgvector index construction and search query benchmarking.
@@ -80,26 +115,6 @@ To initialize or completely reset the data model, run this command on the GCP Co
 ```bash
 psql -d $(whoami) -f sql/schema.sql
 ```
-
-### Pre-built Dataset (Hugging Face)
-
-Skip the GPU embedding step and load the exact 10M-row dataset from *"Surviving pgvector in Production: A Reality Check"* directly from [mtoscano/pgvector-benchmark-products-10m](https://huggingface.co/datasets/mtoscano/pgvector-benchmark-products-10m) (`27.7 GB` / `25.8 GiB` across 20 ZSTD-compressed Parquet shards):
-
-```bash
-pip install "psycopg[binary]" pgvector numpy pyarrow huggingface_hub
-
-# Load 1K (prototype), 1M (growth), or 10M (production) via binary COPY
-python3 scripts/load_from_hf.py prototype --verify-checksums
-python3 scripts/load_from_hf.py growth --verify-checksums
-python3 scripts/load_from_hf.py production --verify-checksums
-```
-
-Useful flags:
-* `--db-uri "postgresql://user:pass@host:5432/dbname"` for a remote PostgreSQL instance (credentials are redacted from stdout).
-* `--table <name>` to load into a custom table name instead of `s1_prototype` / `s2_growth` / `s3_production`.
-* `--delete-cache` to remove each downloaded Parquet shard after loading and save disk space.
-
-> **Note:** This dataset is intended for **storage sizing, memory pressure, bulk loading, and index build benchmarking** (`63 GB` table size on disk before vector indexes). The synthetic descriptions come from `1,000` unique templates (`10 categories × 10 adjectives × 10 nouns`), so it is **not** intended for recall@k benchmarking—the recall data from the talk did not come from this dataset. See the [Hugging Face dataset card](https://huggingface.co/datasets/mtoscano/pgvector-benchmark-products-10m) for full schema details.
 
 ### 2. Ingesting Vector Data (Generate Locally)
 We leverage a fully self-contained, high-speed local embedding and loading pipeline:
